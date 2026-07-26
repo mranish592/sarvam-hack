@@ -452,13 +452,28 @@ export function selectClaim(claims: Claim[], avoidQuotes: string[]): Claim | und
 
 /* -------------------------------- turn 3 --------------------------------- */
 
-export type Turn3Hint = "tradeoff" | "narrow" | "hedge";
+export type Turn3Hint = "tradeoff" | "narrow" | "hedge" | "quantify";
 
-/** Deterministic, from turn 2's extraction — spec Part 1, turn 3 table. */
+/**
+ * Deterministic, from turn 2's extraction — spec Part 1, turn 3 table, plus `quantify`.
+ * The order is "what did turn 2's answer fail to give me": certainty, then a number, then
+ * a boundary, and if none of those failed, the tradeoff.
+ */
 export function pickTurn3Hint(claims: Claim[], selected: Claim | undefined): Turn3Hint {
   if (selected?.markers.includes("hedged")) return "hedge";
+  // Asked for a number in turn 2 and got another unquantified claim back.
+  if (selected?.markers.some((m) => m === "unquantified" || m === "unsupported_scale"))
+    return "quantify";
+  // A measurement claim with no number in it — "we measured p99" — has an obvious next
+  // question, and it isn't the tradeoff one. Asking "what did you give up by going that
+  // way" about an act of measuring reads as a non-sequitur.
+  if (selected?.kind === "metric" && !/\d/.test(selected.sourceQuote)) return "quantify";
+
   const worst = Math.max(0, ...claims.map((c) => c.grillScore));
-  return worst >= 2 ? "narrow" : "tradeoff";
+  if (worst >= 2) return "narrow";
+  // The tradeoff question needs a choice to have been made. Against an ownership or system
+  // claim there is nothing to have given up, so narrow instead.
+  return selected?.kind === "decision" || selected?.kind === "technology" ? "tradeoff" : "narrow";
 }
 
 /** First named technology in a fragment, for the templates that need to say it. */

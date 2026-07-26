@@ -7,6 +7,7 @@ import {
   quadrant,
   type ContentScores,
 } from "@/lib/metrics";
+import { focusAreas, pressurePoints, strengths, topicOf } from "@/lib/feedback";
 import { extractClaims, pickTurn3Hint, selectClaim } from "@/lib/grill";
 import { contentPrompt, instructionPrompt, noQuoteFallback, weakestContent } from "@/lib/prompts";
 import { turn2Question, turn3Question } from "@/lib/templates";
@@ -92,6 +93,14 @@ export async function POST(req: Request) {
 
     /* ------------------------------ the report ------------------------------ */
 
+    // Earlier turns arrive from the client without their claims (the browser is the session
+    // store, and it has no use for them), so re-extract here. It is a local pass over three
+    // transcripts, and without it the report has no spoken quote to name the topic with —
+    // every drill degrades to "your most recent project".
+    for (const t of session.turns) {
+      if (!t.claims?.length) t.claims = extractClaims(t.transcript);
+    }
+
     // Two calls, deliberately separate: the content judge never sees the metrics, and
     // the instruction is the only place the two axes are allowed to meet.
     const content = await chatJSON<ContentScores>(
@@ -103,8 +112,13 @@ export async function POST(req: Request) {
 
     const total = contentTotal(content);
     const cBand = contentBand(total);
-    const dBand = deliveryBand(session.turns.map((t) => t.metrics));
+    const allMetrics = session.turns.map((t) => t.metrics);
+    const dBand = deliveryBand(allMetrics);
     const verdict = quadrant(total, dBand);
+
+    // The actionable half of the report, computed rather than generated: what's weak, what
+    // it costs, and the drill for each. See lib/feedback.ts.
+    const focus = focusAreas(content, allMetrics, session.turns);
 
     // Where they switched out of English — a pressure marker pointing at the topic
     // to rehearse, never a fault.
@@ -119,6 +133,9 @@ export async function POST(req: Request) {
         contentBand: cBand,
         deliveryBand: dBand,
         weakest: weakestContent(content),
+        // Keeps the headline instruction pointed at the same thing the focus list ranks
+        // first, instead of at a fifth unrelated problem.
+        focus: focus[0] ? `${focus[0].title} — ${focus[0].cost}` : weakestContent(content),
         switchTopics,
         topic: session.turns[0]?.citation?.quote || session.turns[0]?.question || "",
       }),
@@ -138,6 +155,10 @@ export async function POST(req: Request) {
         contentBand: cBand,
         deliveryBand: dBand,
         instruction,
+        focus,
+        strengths: strengths(content, allMetrics),
+        pressure: pressurePoints(session.turns),
+        topic: topicOf(session.turns),
         turns: session.turns.map((t) => ({
           question: t.question,
           citation: t.citation,

@@ -3,22 +3,183 @@
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  /* Exposes the palette below as utilities — `text-muted`, `border-line`, `bg-accent-soft`. */
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-high: var(--high);
+  --color-high-bg: var(--high-bg);
+  --color-high-line: var(--high-line);
+  --color-mid: var(--mid);
+  --color-mid-bg: var(--mid-bg);
+  --color-mid-line: var(--mid-line);
+  --color-good: var(--good);
+  --color-good-bg: var(--good-bg);
+  --color-good-line: var(--good-line);
 }
 
-/* Pinned light, greyscale only — no colour in the MVP by design. */
+/* One place for the palette. Restrained on purpose: a single accent, and colour used
+   only where it carries meaning (severity, band, state) — never as decoration. */
+:root {
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --ink: #101828;
+  --muted: #667085;
+  --faint: #98a2b3;
+  --line: #e4e7ec;
+  --line-soft: #f2f4f7;
+  --accent: #3538cd;
+  --accent-soft: #eef4ff;
+  --accent-line: #c7d7fe;
+
+  --high: #b42318;
+  --high-bg: #fef3f2;
+  --high-line: #fecdca;
+  --mid: #b54708;
+  --mid-bg: #fffaeb;
+  --mid-line: #fedf89;
+  --good: #067647;
+  --good-bg: #ecfdf3;
+  --good-line: #abefc6;
+
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-md: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 12px 24px -8px rgba(16, 24, 40, 0.12), 0 4px 8px -4px rgba(16, 24, 40, 0.06);
+}
+
 body {
-  background: #ffffff;
-  color: #171717;
+  background: var(--bg);
+  color: var(--ink);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
+
+/* ------------------------------- primitives ------------------------------- */
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-md);
+}
+
+.eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.chip-high { color: var(--high); background: var(--high-bg); border-color: var(--high-line); }
+.chip-mid { color: var(--mid); background: var(--mid-bg); border-color: var(--mid-line); }
+.chip-good { color: var(--good); background: var(--good-bg); border-color: var(--good-line); }
+.chip-accent { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-line); }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 10px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+  transition: background 120ms ease, border-color 120ms ease, transform 60ms ease;
+}
+.btn:hover:not(:disabled) { background: var(--line-soft); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+
+.btn-primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.btn-primary:hover:not(:disabled) { background: #1d2939; }
+
+.btn-record {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.btn-record:hover:not(:disabled) { background: #2d2fb0; }
+
+.btn-stop {
+  background: #d92d20;
+  border-color: #d92d20;
+  color: #fff;
+}
+.btn-stop:hover:not(:disabled) { background: #b42318; }
+
+.input-file::file-selector-button {
+  margin-right: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+/* Recording pulse — the one animation in the build, so it reads as state, not flourish. */
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(217, 45, 32, 0.28); }
+  70% { box-shadow: 0 0 0 14px rgba(217, 45, 32, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(217, 45, 32, 0); }
+}
+.pulse { animation: pulse-ring 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+
+@keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+.blink { animation: blink 1.2s ease-in-out infinite; }
+
+@keyframes dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+.dots > span { display: inline-block; animation: dot 1.2s infinite; }
+.dots > span:nth-child(2) { animation-delay: 0.15s; }
+.dots > span:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.rise { animation: rise 260ms ease-out both; }
 
 /* Markdown styling for the rendered resume (no typography plugin). */
 .md h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 0.125rem; }
 .md h2 {
   font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
-  color: #737373; margin: 1.5rem 0 0.5rem; padding-bottom: 0.25rem;
-  border-bottom: 1px solid #e5e5e5;
+  color: var(--faint); margin: 1.5rem 0 0.5rem; padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--line);
 }
 .md h3 { font-size: 0.9375rem; font-weight: 600; margin: 0.875rem 0 0.25rem; }
 .md p { margin: 0.25rem 0; font-size: 0.875rem; line-height: 1.6; }
@@ -26,5 +187,11 @@ body {
 .md li { font-size: 0.875rem; line-height: 1.6; margin: 0.125rem 0; }
 .md strong { font-weight: 600; }
 .md a { text-decoration: underline; }
-.md hr { margin: 1.25rem 0; border-color: #e5e5e5; }
+.md hr { margin: 1.25rem 0; border-color: var(--line); }
 .md > :first-child { margin-top: 0; }
+
+/* The one <details> in the report — kept native, styled to look intentional. */
+details > summary { cursor: pointer; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details[open] .caret { transform: rotate(90deg); }
+.caret { transition: transform 160ms ease; }

@@ -6,7 +6,6 @@ import path from "path";
 import {
   MOCK_CONTENT,
   MOCK_INSTRUCTION,
-  MOCK_MARKDOWN,
   MOCK_TRANSCRIPTS,
   MOCK_TURN1,
   MOCK_WAV_BASE64,
@@ -86,17 +85,6 @@ function mockChat(kind: ChatKind) {
   if (kind === "report") return JSON.stringify(MOCK_CONTENT);
   if (kind === "instruction") return JSON.stringify({ instruction: MOCK_INSTRUCTION });
   return JSON.stringify(MOCK_TURN1);
-}
-
-/** Free-text (non-JSON) completion. Returns "" rather than throwing — callers degrade. */
-export async function chatText(prompt: string, maxTokens: number): Promise<string> {
-  if (isMock()) return MOCK_MARKDOWN;
-  try {
-    const raw = await chat(prompt, maxTokens, "session");
-    return raw.replace(/^```(?:markdown|md)?\n?/i, "").replace(/```\s*$/, "").trim();
-  } catch {
-    return "";
-  }
 }
 
 /* -------------------------------- tts -------------------------------- */

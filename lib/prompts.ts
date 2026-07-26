@@ -1,80 +1,109 @@
 import { CONTENT_PARAMS, type ContentScores, type Metrics } from "./metrics";
 
-/** Raw PDF-extracted text → structured Markdown. Better context for the interviewer
- *  than a wall of broken line-wraps, and it's what we render back to the candidate. */
-export function markdownPrompt(rawText: string) {
-  return `Reformat this raw text extracted from a resume PDF into clean Markdown.
-
-Rules:
-- Keep every fact. Change no wording. Invent nothing, add no commentary.
-- Markdown syntax ONLY. Never emit HTML tags — use "# ", "## ", "### ", "- ", "**bold**".
-- Name as "# ". Section names (Experience, Skills, Education) as "## ".
-- Each role as "### " with the company and dates on the same line.
-- "- " bullet list for responsibilities and achievements.
-- Blank line between every block.
-- Repair PDF extraction artifacts: broken line wraps, stray spacing, split words.
-- This extractor DROPS "fi" and "fl" ligatures, leaving gaps or missing letters. Restore
-  the real word from context: "rst revenue" is "first revenue", "speci c" is "specific",
-  "pro les" is "profiles", "bene t" is "benefit", "work ow" is "workflow". Fix every one.
-- If a section is unclear, keep the text as-is rather than guessing.
-- Output the Markdown only. No preamble, no code fence.
-
-RAW TEXT:
-${rawText.slice(0, 12000)}`;
-}
-
 /* --------------------------- the citation rule --------------------------- */
-
-const CITATION_RULES = `THE CITATION RULE — every question names where it came from before it asks anything.
-A question with no visible source sounds generated. A question that cites its source
-sounds like a person holding your resume.
-
-- Quoting the resume: open with "Your resume says you ..." or "It says here you ..."
-- Quoting their own speech: open with "You just said ..." or "A minute ago you said ..."
-- sourceQuote MUST be an EXACT substring of the source text, copied character for
-  character. Never a summary, never tidied up. It is validated against the source and
-  the whole question is thrown away if it does not match.
-- Maximum 12 words. Trim to the load-bearing fragment, do not quote a whole bullet.
-- quoteForSpeech is the same fragment with fillers and restarts removed, so it can be
-  read aloud without sounding like mockery. If the fragment is already clean, repeat it.
-- The question is spoken aloud, so quotation marks are inaudible. The framing phrase
-  creates the boundary. Never rely on punctuation to do that work.
-- One question only. No compound questions — "and also, how did you..." lets them pick
-  the easy half.
-- Adjust only the CAPITALISATION of the quote so it reads as a sentence when spoken
-  ("Your resume says you owned the Kafka pipeline", not "you Owned the Kafka pipeline").
-  Change nothing else about the wording.
-- The sentence must be GRAMMATICAL when read aloud. "Your resume says you ..." only works
-  if the fragment continues naturally from "you" — a past-tense verb phrase like "owned
-  the pipeline" or "reduced latency by 40%". If the fragment does not fit after "you"
-  (a participle like "owning product and infra", or a noun phrase), pick a different
-  fragment, or switch the framing to "Your resume says — {quote} — ..." /
-  "It says here, {quote}. ...". Never produce "says you Owning ...".`;
+//
+// No prompt states the citation rule any more, because no prompt writes a question. Turn 1
+// is assembled by `openingQuestion` below and turns 2 and 3 by lib/templates.ts, so the
+// rule is enforced by construction: the framing phrase is ours, and the quote is a
+// substring validated before it is ever spoken.
 
 /* ------------------------------- turn 1 --------------------------------- */
 
+/**
+ * Turn 1 is ALWAYS the same question: walk me through your most recent role. So the model
+ * is no longer asked to write it — it only reads the resume for the three parts the
+ * sentence needs (title, company, one quotable line from that role), and
+ * `openingQuestion` assembles it. Two things that used to fail can't any more: the shape
+ * can't drift off "walk me through it", and the grammar can't break, because the fragment
+ * is placed by us rather than by a reasoning trace.
+ */
+export type RoleAnchor = {
+  role: string;
+  company: string;
+  sourceQuote: string;
+  quoteForSpeech: string;
+};
+
 export function turn1Prompt(resumeText: string) {
-  return `You are a senior engineering interviewer opening a screen. Ask the first question.
+  return `Read this resume and pull out four fields about the MOST RECENT role only.
 
-${CITATION_RULES}
+role: the job title, exactly as written. No company, no dates.
+company: the employer name for that role. Empty string if there isn't one.
+sourceQuote: one fragment from THAT ROLE's bullets, copied character for character.
+quoteForSpeech: the same fragment, only the capitalisation changed if needed.
 
-TURN 1 IS THE HARVESTING QUESTION. Its job is to produce grillable material, not to score.
-- Anchor to the MOST RECENT role on the resume.
-- Deliberately open — it should invite 60 to 90 seconds of talking.
-- Ask for SCOPE and PERSONAL CONTRIBUTION in the same breath. The gap between those two
-  is where weak claims live.
-- Body under 35 words excluding the quote. Phrased the way a person speaks out loud.
-
-Shape to follow:
-"Your resume says you {exact quote from most recent role} — walk me through what you
-actually owned there day to day, and the piece you'd call most yours."
+sourceQuote rules — these are validated, and a failure throws the quote away:
+- An EXACT substring of the resume. Never a summary, never tidied up, never re-worded.
+- Maximum 12 words. The load-bearing fragment, not a whole bullet.
+- It gets spoken inside the sentence "Your resume says you ___", so it must read
+  grammatically after the word "you" — a past-tense verb phrase like "owned the Kafka
+  pipeline" or "reduced API latency by 40%". Never a participle ("owning product"), never
+  a bare noun phrase ("the payments gateway"), never a sentence with its own subject.
+- Prefer the bullet carrying the biggest claim: a named system, a number, or a decision.
+- If no bullet fits after "you", return "" for both quote fields rather than forcing one.
 
 Return raw JSON only:
-{"sourceQuote":"...","quoteForSpeech":"...","question":"..."}
+{"role":"...","company":"...","sourceQuote":"...","quoteForSpeech":"..."}
 
 RESUME:
 ${resumeText.slice(0, 8000)}`;
 }
+
+const OPENER = "walk me through what you actually owned there day to day, and the piece you'd call most yours";
+
+/**
+ * The opening question, assembled in code. `quote` is only used once it has been validated
+ * as a real substring of the resume — an empty quote degrades to the role-only form rather
+ * than to an invented one.
+ */
+export function openingQuestion(anchor: { role?: string; company?: string }, quote: string): string {
+  const role = (anchor.role ?? "").trim();
+  const company = (anchor.company ?? "").trim();
+  const where = role && company ? `${role} at ${company}` : role || company;
+
+  const q = quote.trim().replace(/^["“”']|["“”']$/g, "");
+  // Lowercase a leading capital so the fragment reads as part of our sentence — resume
+  // bullets start capitalised, and "says you Owned" lands as a stumble when spoken.
+  const spoken = /^[A-Z][a-z]/.test(q) ? q[0].toLowerCase() + q.slice(1) : q;
+
+  if (spoken && where) {
+    return `Let's start with your most recent role, ${where}. Your resume says you ${spoken} — ${OPENER}.`;
+  }
+  if (spoken) return `Your resume says you ${spoken} — ${OPENER}.`;
+  if (where) return `Let's start with your most recent role, ${where}. ${cap(OPENER)}.`;
+  return `Let's start with your most recent role. ${cap(OPENER)}.`;
+}
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+/**
+ * Title and company read straight out of the structured Markdown, so the opener still
+ * names the role when the model call fails outright. Headings we emit look like
+ * "### Staff Engineer, **FinFlow** (Mar 2023 – present)".
+ */
+export function roleFromResume(resumeText: string): { role: string; company: string } {
+  const head = resumeText.match(/^#{3}\s*(.+)$/m)?.[1] ?? resumeText.match(/^#{2}\s*(.+)$/m)?.[1];
+  if (!head) return { role: "", company: "" };
+
+  const clean = head
+    .replace(/[*_`]/g, "")
+    .replace(/\([^)]*\)\s*$/, "") // trailing dates
+    .replace(/[,|–—-]\s*$/, "")
+    .trim();
+
+  const m = clean.match(/^(.+?)\s*(?:,|\sat\s|\s[–—|]\s|\s-\s)\s*(.+)$/);
+  if (!m) return { role: clean, company: "" };
+
+  const [, a, b] = m;
+  // "FinFlow — Staff Engineer" is as common as "Staff Engineer, FinFlow", so decide by
+  // which half actually looks like a job title.
+  return TITLE_WORD.test(b) && !TITLE_WORD.test(a)
+    ? { role: b.trim(), company: a.trim() }
+    : { role: a.trim(), company: b.trim() };
+}
+
+const TITLE_WORD =
+  /\b(?:engineer|developer|architect|lead|manager|director|head|founder|analyst|scientist|designer|consultant|intern|sde|pm|cto|vp)\b/i;
 
 /* ------------------- the follow-up questions live in code ----------------- */
 //
@@ -83,28 +112,14 @@ ${resumeText.slice(0, 8000)}`;
 // `lib/grill.ts` extracts and `lib/templates.ts` phrases, both in 0ms. See
 // docs/SIMPLIFY_PLAN.md for the measurements that forced the change.
 
-/**
- * "Your resume says you Owned the Kafka pipeline" — the model is told to fix the
- * capitalisation of an embedded quote and sometimes doesn't, because resume bullets start
- * with a capital. Spoken aloud it lands as a stumble, so it's repaired here rather than
- * asked for twice. Only the first letter, only mid-sentence, and only when the word isn't
- * an acronym or a proper noun (which are all-caps or stay capitalised anyway).
- */
-export function fixQuoteCase(question: string, quote: string): string {
-  const at = question.indexOf(quote);
-  if (at <= 0 || !/^[A-Z][a-z]/.test(quote)) return question;
-  const word = quote.split(/\s+/)[0];
-  if (/^(?:I|API|AWS|SQL|CI|CD|UX|UI)$/.test(word)) return question;
-  return question.slice(0, at) + quote[0].toLowerCase() + question.slice(at + 1);
-}
-
 /** Used when nothing quotable came out of the answer — anchor to the role, never invent
  *  a quote. */
 export function noQuoteFallback(resumeText: string): string {
-  const role = resumeText.match(/^#{2,3}\s*(.+)$/m)?.[1]?.replace(/[*_]/g, "").trim();
-  return role
-    ? `In your most recent role — ${role} — what did you own?`
-    : "In your most recent role, what did you own?";
+  const { role, company } = roleFromResume(resumeText);
+  const where = role && company ? `${role} at ${company}` : role || company;
+  return where
+    ? `Staying with ${where} — what's the one piece of that you'd defend as entirely yours?`
+    : "Staying with that project — what's the one piece of it you'd defend as entirely yours?";
 }
 
 /* ------------------------------ evaluation ------------------------------ */
@@ -155,10 +170,11 @@ export function instructionPrompt(opts: {
   contentBand: string;
   deliveryBand: string;
   weakest: string;
+  focus: string;
   switchTopics: string[];
   topic: string;
 }) {
-  const { content, contentBand, deliveryBand, weakest, switchTopics, topic } = opts;
+  const { content, contentBand, deliveryBand, weakest, focus, switchTopics, topic } = opts;
 
   return `Write ONE instruction the candidate can act on tonight in ten minutes.
 
@@ -168,6 +184,8 @@ Bad: "Work on being more confident and structured in your responses."
 
 Requirements:
 - One sentence. One action. Names the actual topic they were asked about.
+- It must attack THE BIGGEST PROBLEM, stated below. The report shows that problem right
+  next to this instruction, so an instruction about anything else reads as a contradiction.
 - The action must be something they physically DO tonight — say it out loud twice, write
   one sentence down and read it back. Never an abstract goal like "be more structured".
 ${
@@ -183,6 +201,7 @@ ${
 Return raw JSON only: {"instruction":"..."}
 
 TOPIC OF THE INTERVIEW: ${topic}
+THE BIGGEST PROBLEM: ${focus}
 CONTENT BAND: ${contentBand}
 DELIVERY BAND: ${deliveryBand}
 WEAKEST CONTENT PARAMETER: ${weakest}

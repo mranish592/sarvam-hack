@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server";
-import { markdownPrompt } from "@/lib/prompts";
-import { chatText } from "@/lib/sarvam";
+import { structureResume } from "@/lib/resume";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-// Two stages: local text extraction (free), then one Sarvam pass to turn that raw
-// text into structured Markdown — better context for the interviewer than a wall of
-// broken line-wraps, and it's what we render back to the candidate.
+// Two stages, both local: text extraction, then layout heuristics that turn it into
+// Markdown. No model call — see the header of lib/resume.ts for why the Sarvam pass was
+// removed. It failed on real two-page resumes because the tier's 4096-token budget covers
+// the reasoning trace and the answer together, and the answer here is the whole resume.
 //
-// The markdown pass is best-effort by design: if it fails or times out we return the
-// raw extracted text instead. A resume must never be able to block an interview.
+// A resume must never be able to block an interview, and now it can't: this path has no
+// network call in it at all.
 export async function POST(req: Request) {
   try {
     const form = await req.formData();
@@ -36,12 +36,11 @@ export async function POST(req: Request) {
     }
 
     const cleaned = raw.replace(/\n{3,}/g, "\n\n").trim();
-    const markdown = toMarkdown(
-      await withTimeout(chatText(markdownPrompt(cleaned), 4096), 90_000).catch(() => ""),
-    );
+    const markdown = structureResume(cleaned);
 
-    // Sanity-check the markdown pass: it must look like markdown and must not have
-    // dropped most of the resume. Otherwise fall back to the raw text.
+    // The heuristics can't fail, but they can produce something that isn't recognisably a
+    // resume (a slide deck saved as a PDF, say), and the raw text is more useful than a
+    // wrong structure.
     const usable = markdown.length > cleaned.length * 0.5 && /(^|\n)#{1,3} /.test(markdown);
 
     return NextResponse.json({
@@ -54,29 +53,6 @@ export async function POST(req: Request) {
       { status: 422 },
     );
   }
-}
-
-/**
- * The model sometimes reaches for HTML tags despite being told not to (<h1>, <li>, <b>).
- * react-markdown renders those as literal text, so fold them back into Markdown and
- * strip anything left over.
- */
-function toMarkdown(s: string): string {
-  return s
-    .replace(/<\/?(?:html|body|div|span)[^>]*>/gi, "")
-    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\n# $1\n")
-    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\n## $1\n")
-    .replace(/<h(?:3|4|5|6)[^>]*>([\s\S]*?)<\/h(?:3|4|5|6)>/gi, "\n### $1\n")
-    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "\n- $1")
-    .replace(/<\/?(?:ul|ol)[^>]*>/gi, "\n")
-    .replace(/<(?:strong|b)[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, "**$1**")
-    .replace(/<(?:em|i)[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, "*$1*")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/p>/gi, "\n\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 async function extract(file: Blob): Promise<string> {

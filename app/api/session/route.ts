@@ -1,13 +1,11 @@
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
-import { fixQuoteCase, noQuoteFallback, turn1Prompt } from "@/lib/prompts";
+import { openingQuestion, roleFromResume, turn1Prompt, type RoleAnchor } from "@/lib/prompts";
 import { chatJSON, tts } from "@/lib/sarvam";
 import { quoteIsReal, type Citation } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
-
-type Q1 = { sourceQuote: string; quoteForSpeech: string; question: string };
 
 export async function POST(req: Request) {
   try {
@@ -19,32 +17,36 @@ export async function POST(req: Request) {
       );
     }
 
+    // Role and company are readable straight out of the structured Markdown, so the
+    // question survives the model call failing entirely — it just loses the quote.
+    const fromText = roleFromResume(resumeText);
+
     // 4096 is the tier ceiling and covers reasoning + answer combined. It is not
     // generous — `reasoning_effort: "low"` in sarvam.ts is what makes it fit.
-    const ask = () =>
-      chatJSON<Q1>(
+    let anchor: Partial<RoleAnchor> = {};
+    try {
+      anchor = await chatJSON<RoleAnchor>(
         turn1Prompt(resumeText),
         4096,
         "session",
-        (v) => typeof (v as Q1)?.question === "string",
+        (v) => typeof (v as RoleAnchor)?.role === "string",
       );
-
-    // Validate the quote against the resume; regenerate once; then fall back to the
-    // no-quote form rather than ever speaking a paraphrase as a quote.
-    let gen = await ask();
-    let quoted = quoteIsReal(gen.sourceQuote ?? "", resumeText);
-    if (!quoted) {
-      gen = await ask();
-      quoted = quoteIsReal(gen.sourceQuote ?? "", resumeText);
+    } catch {
+      // The opener doesn't depend on the model — degrade instead of failing the session.
     }
 
-    const raw = quoted ? gen.question?.trim() : noQuoteFallback(resumeText);
-    if (!raw) throw new Error("no question generated");
-    const question = quoted ? fixQuoteCase(raw, gen.sourceQuote) : raw;
+    // A quote is spoken only once it is confirmed to be a real substring. There's no
+    // regenerate-and-hope loop any more: the question shape is ours, so a missing quote
+    // costs specificity, not the question.
+    const quoted = quoteIsReal(anchor.sourceQuote ?? "", resumeText);
+    const question = openingQuestion(
+      { role: anchor.role || fromText.role, company: anchor.company || fromText.company },
+      quoted ? anchor.quoteForSpeech || anchor.sourceQuote || "" : "",
+    );
 
     const citation: Citation = {
       source: "resume",
-      quote: quoted ? gen.sourceQuote : "",
+      quote: quoted ? (anchor.sourceQuote as string) : "",
       markers: [],
       quoted,
     };
@@ -58,7 +60,7 @@ export async function POST(req: Request) {
       question,
       citation,
       audioBase64,
-      usedQuotes: quoted ? [gen.sourceQuote] : [],
+      usedQuotes: quoted ? [anchor.sourceQuote as string] : [],
     });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
