@@ -11,7 +11,7 @@ import { extractClaims, pickTurn3Hint, selectClaim } from "@/lib/grill";
 import { contentPrompt, instructionPrompt, noQuoteFallback, weakestContent } from "@/lib/prompts";
 import { turn2Question, turn3Question } from "@/lib/templates";
 import { chatJSON, stt, tts } from "@/lib/sarvam";
-import { sessions, TURN_LIMIT, type Citation } from "@/lib/store";
+import { parseSession, TURN_LIMIT, type Citation } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -19,13 +19,13 @@ export const maxDuration = 120;
 export async function POST(req: Request) {
   try {
     const form = await req.formData();
-    const sessionId = String(form.get("sessionId") ?? "");
     const audio = form.get("audio");
     const durationMs = Number(form.get("durationMs") ?? 0);
 
-    const session = sessions.get(sessionId);
+    // The client carries the session; see the note in lib/store.ts.
+    const session = parseSession(form.get("session"));
     if (!session) {
-      return NextResponse.json({ error: "Session expired — start again." }, { status: 404 });
+      return NextResponse.json({ error: "Session was lost — start again." }, { status: 400 });
     }
     if (!(audio instanceof Blob)) {
       return NextResponse.json({ error: "No audio received." }, { status: 400 });
@@ -84,6 +84,9 @@ export async function POST(req: Request) {
         claims,
         audioBase64,
         turn: turnNumber,
+        // Handed back because the client is the store: without it turn 3 forgets what
+        // turn 2 already quoted and reads the same fragment out twice.
+        usedQuotes: session.usedQuotes,
       });
     }
 

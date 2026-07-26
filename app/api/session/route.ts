@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 import { fixQuoteCase, noQuoteFallback, turn1Prompt } from "@/lib/prompts";
 import { chatJSON, tts } from "@/lib/sarvam";
-import { quoteIsReal, sessions, type Citation } from "@/lib/store";
+import { quoteIsReal, type Citation } from "@/lib/store";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -51,16 +51,15 @@ export async function POST(req: Request) {
 
     const audioBase64 = await tts(question);
 
-    const sessionId = randomUUID();
-    sessions.set(sessionId, {
-      resumeText,
-      pendingQuestion: question,
-      pendingCitation: citation,
-      turns: [],
+    // Nothing is stored server-side (see lib/store.ts). The id is just an opaque token
+    // the UI uses to tell "interview started" from "still on the setup screen".
+    return NextResponse.json({
+      sessionId: randomUUID(),
+      question,
+      citation,
+      audioBase64,
       usedQuotes: quoted ? [gen.sourceQuote] : [],
     });
-
-    return NextResponse.json({ sessionId, question, citation, audioBase64 });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }

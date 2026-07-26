@@ -39,12 +39,69 @@ export type Session = {
   usedQuotes: string[];
 };
 
-// Attached to globalThis on purpose: Next's dev server hot-reloads modules and a
-// plain module-level Map would silently reset mid-session.
-const g = globalThis as unknown as { __sessions?: Map<string, Session> };
-export const sessions = (g.__sessions ??= new Map<string, Session>());
-
 export const TURN_LIMIT = 3;
+
+/* --------------------------- session transport --------------------------- */
+
+// There is deliberately no server-side session store. Vercel routes each request to
+// an arbitrary lambda instance, so a Map here — even parked on globalThis — is
+// invisible to the next request and every follow-up 404s as "session expired". It
+// only ever worked locally because `next dev` is one long-lived process.
+//
+// The browser is the one thing that survives across turns, so it holds the session
+// and posts it back with each answer. That means the client can forge its own state;
+// for a self-scoring practice tool that buys nothing, and it keeps the app free of a
+// database. Anything multi-user or authoritative wants real storage instead.
+
+const isMetrics = (v: unknown): v is Metrics =>
+  !!v && typeof v === "object" && typeof (v as Metrics).words === "number";
+
+function parseTurn(v: unknown): Turn | null {
+  const t = v as Partial<Turn>;
+  if (!t || typeof t !== "object") return null;
+  if (typeof t.question !== "string" || typeof t.transcript !== "string") return null;
+  if (!isMetrics(t.metrics)) return null;
+  return {
+    question: t.question,
+    citation: t.citation ?? null,
+    transcript: t.transcript,
+    metrics: t.metrics,
+    claims: Array.isArray(t.claims) ? t.claims : [],
+  };
+}
+
+/** Returns null on anything malformed so the route can answer 400 rather than throw
+ *  deep inside the report, where a missing `metrics` would surface as a bare 500. */
+export function parseSession(raw: unknown): Session | null {
+  if (typeof raw !== "string") return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const s = v as Partial<Session>;
+  if (!s || typeof s !== "object") return null;
+  if (typeof s.resumeText !== "string" || !s.resumeText.trim()) return null;
+  if (typeof s.pendingQuestion !== "string") return null;
+  if (!Array.isArray(s.turns) || !Array.isArray(s.usedQuotes)) return null;
+
+  const turns: Turn[] = [];
+  for (const raw of s.turns) {
+    const t = parseTurn(raw);
+    if (!t) return null;
+    turns.push(t);
+  }
+  if (turns.length >= TURN_LIMIT) return null; // already finished; nothing left to answer
+
+  return {
+    resumeText: s.resumeText,
+    pendingQuestion: s.pendingQuestion,
+    pendingCitation: s.pendingCitation ?? null,
+    turns,
+    usedQuotes: s.usedQuotes.filter((q): q is string => typeof q === "string"),
+  };
+}
 
 /* --------------------------- quote validation --------------------------- */
 

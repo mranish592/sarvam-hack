@@ -58,6 +58,9 @@ export default function Home() {
   const [citation, setCitation] = useState<Citation | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [report, setReport] = useState<Report | null>(null);
+  // The server keeps nothing between requests (see lib/store.ts), so this page is the
+  // session store. Everything /api/answer needs lives in the state above plus this.
+  const [usedQuotes, setUsedQuotes] = useState<string[]>([]);
 
   const [recording, setRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -188,6 +191,7 @@ export default function Home() {
       setSessionId(json.sessionId);
       setQuestion(json.question);
       setCitation(json.citation ?? null);
+      setUsedQuotes(json.usedQuotes ?? []);
       setStage("asking");
       play(json.audioBase64);
     } catch (e) {
@@ -254,9 +258,20 @@ export default function Home() {
     setStage("thinking");
 
     const fd = new FormData();
-    fd.append("sessionId", sessionId);
     fd.append("audio", blob, "answer.webm");
     fd.append("durationMs", String(durationMs));
+    // `turns` is the turns *before* this one, which is exactly what the route expects —
+    // it appends the turn it's currently scoring itself.
+    fd.append(
+      "session",
+      JSON.stringify({
+        resumeText: resumeText.trim(),
+        pendingQuestion: question,
+        pendingCitation: citation,
+        turns,
+        usedQuotes,
+      }),
+    );
 
     try {
       const res = await fetch("/api/answer", { method: "POST", body: fd });
@@ -280,6 +295,7 @@ export default function Home() {
       } else {
         setQuestion(json.question);
         setCitation(json.citation ?? null);
+        setUsedQuotes(json.usedQuotes ?? usedQuotes);
         setStage("asking");
         play(json.audioBase64);
       }
@@ -297,6 +313,7 @@ export default function Home() {
     setQuestion("");
     setCitation(null);
     setSessionId("");
+    setUsedQuotes([]);
     setError("");
   }
 
